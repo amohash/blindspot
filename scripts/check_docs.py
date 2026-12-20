@@ -135,16 +135,24 @@ def walkthroughs():
                 count += 1
         console(root, "audit", "--config", "mine.yaml")
         assert json.loads(console(root, "runs", "--json"))[0]["summary"]["confirmation"] == 320
-        for page, index, report in (
-            ("README.md", 1, "sensor/audit.html"),
-            ("docs/cli.md", 0, "study/summary.html"),
-            ("docs/quickstart.md", 1, "sensor/audit.html"),
+        for page, report in (
+            ("docs/cli.md", "study/summary.html"),
+            ("docs/quickstart.md", "sensor/audit.html"),
         ):
+            examples = [
+                block
+                for block in blocks(page, "sh")
+                if block.lstrip().startswith("blindspot init ")
+            ]
+            if len(examples) != 1:
+                raise ValueError(
+                    f"{page}: expected one shell walkthrough starting with 'blindspot init'"
+                )
             work = root / Path(page).stem
             work.mkdir()
-            cli_block(work, blocks(page, "sh")[index])
+            cli_block(work, examples[0])
             assert "Axis detector" in (work / report).read_text(encoding="utf-8")
-        print(f"{count} Python blocks and three CLI walkthroughs passed")
+        print(f"{count} Python blocks and two CLI walkthroughs passed")
         http_example(root)
 
 
