@@ -120,8 +120,9 @@ def parser() -> argparse.ArgumentParser:
             stage.add_argument(
                 "--redact",
                 action="store_true",
-                help="omit sample IDs, metadata associations and raw samples "
-                "so the report can be shared",
+                help="remove sample IDs, row metadata, metadata associations, "
+                "the labeling queue and stored-run provenance; model, dataset "
+                "and class names remain",
             )
     sub("runs", "List stored runs and their stages")
     comparison = sub("compare", "Compare confirmation results using reference slice membership")

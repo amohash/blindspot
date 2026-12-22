@@ -381,9 +381,10 @@ class Audit:
     def export_report(self, path: str | Path, redact: bool = False) -> Path:
         """Write a standalone HTML or a complete JSON audit including local metadata.
 
-        With ``redact=True`` sample IDs, metadata associations and raw sample
-        records are omitted so the report can be shared; aggregate metrics,
-        intervals and calibration are kept.
+        With ``redact=True`` sample IDs, row-level metadata, metadata
+        associations, the labeling queue and stored-run provenance are
+        removed; aggregate metrics, intervals and calibration are kept, as
+        are the model, dataset and class names.
         """
         from .reporting import export_report
 

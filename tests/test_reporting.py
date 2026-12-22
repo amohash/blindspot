@@ -7,6 +7,8 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from blindspot import Auditor, Batch, SliceConfig
+from blindspot.demo import demo_batches
 from blindspot.reporting import export_report, redact_snapshot, render_html
 
 SECRETS = ["SECRET-ID-1", "SECRET-ID-2", "SECRET PREVIEW TEXT", "secret-clinic"]
@@ -98,6 +100,9 @@ def snapshot() -> dict[str, Any]:
             }
         ],
         "queue_info": {"budget": 10, "strategy": "failure", "anchors": 0, "pool": 50},
+        "run_id": "secret-run",
+        "project": "secret-project",
+        "input_sha256": "secret-digest",
     }
 
 
@@ -129,6 +134,11 @@ def test_redacted_json_hides_sample_level_data(tmp_path: Path) -> None:
     assert parsed["slices"][0]["error_rate"] == 0.4
     assert parsed["counts"]["confirmation"] == 200
     assert parsed["queue_info"]["budget"] == 10
+    # Stored-run provenance is removed too.
+    for field in ("run_id", "project", "input_sha256"):
+        assert field not in parsed
+    for secret in ("secret-run", "secret-project", "secret-digest"):
+        assert secret not in text
 
 
 def test_redacted_html_file_and_default_unchanged(tmp_path: Path) -> None:
@@ -148,3 +158,74 @@ def test_redact_snapshot_does_not_mutate_input() -> None:
     redact_snapshot(doc)
     render_html(doc, redact=True)
     assert doc == original
+
+
+def test_redacted_exports_from_a_real_audit(tmp_path: Path) -> None:
+    """End to end: a real audit snapshot exported redacted via the SDK.
+
+    Synthetic sample IDs, input previews and metadata values are planted in
+    every role; none may survive either redacted export, while the
+    aggregate evidence (counts, accuracy, slice sizes, calibration) must.
+    """
+
+    def planted(batch: Batch, role: str) -> Batch:
+        return Batch(
+            [f"SECRET-ID-{role}-{i}" for i in range(len(batch))],
+            batch.embeddings,
+            probabilities=batch.probabilities,
+            labels=batch.labels,
+            metadata=[
+                {
+                    "input": f"SECRET PREVIEW TEXT {role} {i}",
+                    "clinic": "secret-clinic" if i % 2 else "public-clinic",
+                }
+                for i in range(len(batch))
+            ],
+        )
+
+    data = demo_batches(73)
+    audit = Auditor.from_partitions(
+        planted(data["discovery"], "discovery"),
+        planted(data["confirmation"], "confirmation"),
+        calibration=planted(data["calibration"], "calibration"),
+        model_name="demo-model",
+        dataset_name="demo-data",
+        class_names=["ok", "bad"],
+        config=SliceConfig(k=5),
+        seed=73,
+    ).run()
+    audit.recommend_samples(
+        planted(data["pool"], "pool"), budget=5, anchors=planted(data["anchors"], "anchors")
+    )
+
+    doc = audit.snapshot()
+    plain = json.dumps(doc)
+    for secret in ("SECRET-ID-", "SECRET PREVIEW TEXT", "secret-clinic"):
+        assert secret in plain  # sanity: the real snapshot carries them
+    assert doc["queue"]  # the labeling queue is populated before redaction
+
+    html = audit.export_report(tmp_path / "redacted.html", redact=True).read_text(
+        encoding="utf-8"
+    )
+    text = audit.export_report(tmp_path / "redacted.json", redact=True).read_text(
+        encoding="utf-8"
+    )
+    for secret in ("SECRET-ID-", "SECRET PREVIEW TEXT", "secret-clinic"):
+        assert secret not in html
+        assert secret not in text
+
+    parsed = json.loads(text)
+    assert parsed["redacted"] is True
+    assert parsed["samples"] == []
+    assert parsed["queue"] == []
+    assert all(row["examples"] == [] and row["associations"] == [] for row in parsed["slices"])
+    # Aggregate evidence survives unchanged.
+    assert parsed["counts"] == doc["counts"]
+    assert parsed["metrics"]["accuracy"] == doc["metrics"]["accuracy"]
+    assert [row["n"] for row in parsed["slices"]] == [row["n"] for row in doc["slices"]]
+    assert [row["errors"] for row in parsed["slices"]] == [row["errors"] for row in doc["slices"]]
+    assert parsed["calibration"]["after"] == doc["calibration"]["after"]
+    # The contract: model, dataset and class names remain in the export.
+    assert parsed["model_name"] == "demo-model"
+    assert "demo-model" in html
+    assert "Feature cluster" in html

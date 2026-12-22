@@ -246,18 +246,25 @@ def _barplot(rows: list[Doc]) -> str:
 
 
 def redact_snapshot(doc: Doc) -> Doc:
-    """Copy of a snapshot that is safe to share: aggregate evidence only.
+    """Copy of a snapshot with the sample-level fields removed.
 
-    Drops the raw sample records and the labeling queue (both carry sample
-    IDs and row-level metadata, including input previews), per-slice example
-    IDs and metadata associations. Slice descriptions fall back to the
-    generic cluster name because they are built from association values.
-    Aggregate slice metrics, intervals, p-values, calibration, configuration
-    and counts are kept unchanged. The input document is not mutated.
+    Removed: the raw sample records and the labeling queue (both carry
+    sample IDs and row-level metadata, including input previews), per-slice
+    example IDs and metadata associations, and stored-run provenance
+    (``run_id``, ``project`` and ``input_sha256``) when present. Slice
+    descriptions fall back to the generic cluster name because they are
+    built from association values.
+
+    Kept unchanged: aggregate slice metrics, intervals, p-values,
+    calibration, configuration and counts — and the model, dataset and
+    class names, which can contain user-supplied text, so check those
+    before sharing a redacted report. The input document is not mutated.
     """
     redacted = deepcopy(doc)
     redacted["samples"] = []
     redacted["queue"] = []
+    for field in ("run_id", "project", "input_sha256"):
+        redacted.pop(field, None)
     for row in redacted["slices"]:
         row["examples"] = []
         row["associations"] = []
