@@ -424,11 +424,17 @@ class Audit:
 
         return build_snapshot(self)
 
-    def export_report(self, path: str | Path) -> Path:
-        """Write a standalone HTML or a complete JSON audit including local metadata."""
+    def export_report(self, path: str | Path, redact: bool = False) -> Path:
+        """Write a standalone HTML or a complete JSON audit including local metadata.
+
+        With ``redact=True`` sample IDs, row-level metadata, metadata
+        associations, the labeling queue and stored-run provenance are
+        removed; aggregate metrics, intervals and calibration are kept, as
+        are the model, dataset and class names.
+        """
         from .reporting import export_report
 
-        return export_report(self.snapshot(), Path(path))
+        return export_report(self.snapshot(), Path(path), redact=redact)
 
 
 def compare(reference: Document, current: Document) -> Document:

@@ -245,8 +245,43 @@ def _barplot(rows: list[Doc]) -> str:
     return "".join(chart) + "</svg>"
 
 
-def render_html(doc: Doc) -> str:
-    """Render only escaped input fields. No network, script or remote asset dependencies."""
+def redact_snapshot(doc: Doc) -> Doc:
+    """Copy of a snapshot with the sample-level fields removed.
+
+    Removed: the raw sample records and the labeling queue (both carry
+    sample IDs and row-level metadata, including input previews), per-slice
+    example IDs and metadata associations, and stored-run provenance
+    (``run_id``, ``project`` and ``input_sha256``) when present. Slice
+    descriptions fall back to the generic cluster name because they are
+    built from association values.
+
+    Kept unchanged: aggregate slice metrics, intervals, p-values,
+    calibration, configuration and counts — and the model, dataset and
+    class names, which can contain user-supplied text, so check those
+    before sharing a redacted report. The input document is not mutated.
+    """
+    redacted = deepcopy(doc)
+    redacted["samples"] = []
+    redacted["queue"] = []
+    for field in ("run_id", "project", "input_sha256"):
+        redacted.pop(field, None)
+    for row in redacted["slices"]:
+        row["examples"] = []
+        row["associations"] = []
+        row["description"] = f"Feature cluster {row['group'] + 1:02d}"
+    redacted["redacted"] = True
+    return redacted
+
+
+def render_html(doc: Doc, redact: bool = False) -> str:
+    """Render only escaped input fields. No network, script or remote asset dependencies.
+
+    With ``redact=True`` the report keeps aggregate metrics, intervals,
+    calibration and figures but omits sample IDs, metadata associations and
+    raw sample records (see :func:`redact_snapshot`).
+    """
+    if redact:
+        doc = redact_snapshot(doc)
     m, c, cal, cfg = doc["metrics"], doc["counts"], doc["calibration"], doc["config"]
     ordered = sorted(doc["slices"], key=lambda r: -(r["error_rate"] or 0))
     records = []
@@ -293,6 +328,17 @@ def render_html(doc: Doc) -> str:
         for r in ordered
         if r["examples"]
     )
+    if redact:
+        examples_section = (
+            "<h2>Example IDs to review</h2><p>Redacted export: sample IDs, metadata "
+            "associations and raw sample records are omitted. Aggregate slice "
+            "metrics, intervals and calibration are unchanged.</p>\n"
+        )
+    else:
+        examples_section = (
+            "<h2>Example IDs to review</h2><p>Errors first, then highest membership. "
+            f"Inspect source records locally.</p><ul>{examples}</ul>\n"
+        )
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Blindspot · {_esc(doc["model_name"])}</title>
@@ -308,14 +354,16 @@ def render_html(doc: Doc) -> str:
 <table><thead><tr><th>Metric</th><th>Before</th><th>After</th></tr></thead><tbody>{scored}</tbody></table>
 <h2>How to interpret this audit</h2><p>Method {_esc(doc["diagnostics"]["method"])} uses {_esc(doc["diagnostics"]["dimensions"])} embedding coordinates. Each candidate is compared to its disjoint complement by a one-sided Fisher test with Holm correction at α = {cfg["alpha"]}. Both sides require {cfg["min_support"]} samples. Unsupported candidates count as p = 1. The error contrast uses {cfg["bootstrap"]:,} within-arm bootstrap draws.</p>
 <p>Intervals are marginal. Repeated searches, duplicate examples, clustered observations or shifted populations can invalidate inference. The lowest supported slice is a descriptive minimum. A confirmed association does not establish causation, fairness, safety or future improvement.</p>
-<h2>Example IDs to review</h2><p>Errors first, then highest membership. Inspect source records locally.</p><ul>{examples}</ul>
-<h2>Reproduction settings</h2><pre>{meta}</pre></body></html>"""
+{examples_section}<h2>Reproduction settings</h2><pre>{meta}</pre></body></html>"""
 
 
-def export_report(doc: Doc, path: Path) -> Path:
+def export_report(doc: Doc, path: Path, redact: bool = False) -> Path:
+    """Write an HTML or JSON report; ``redact=True`` strips sample-level data."""
     if path.suffix == ".html":
-        text = render_html(doc)
+        text = render_html(doc, redact=redact)
     elif path.suffix == ".json":
+        if redact:
+            doc = redact_snapshot(doc)
         text = json.dumps(doc, indent=2, ensure_ascii=False, allow_nan=False)
     else:
         raise ValueError("use .html or .json for report export")
