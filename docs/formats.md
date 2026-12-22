@@ -37,6 +37,61 @@ assert saved["pool"].labels is None
 
 For an automatic-split SDK archive pass `{"dataset": batch}` to `write_batches`. See [the minimal NumPy example](quickstart.md#3-bring-a-model). Validate your file using `read_batches` before processing if you build archives yourself. The SDK in-memory `Batch` bypasses file size limits. Memory consumption can exceed the archive's expanded size.
 
+## Convert tabular predictions from CSV
+
+Use a CSV with one row per sample. Keep a stable ID, a zero-based label, fixed feature columns, and one probability column per class. A predicted class by itself is not enough. This example creates synthetic rows so it can run without a model, a download, or existing data. If you already have predictions, replace only the CSV-writing step and adapt the column names.
+
+Run this Python block in a new private working directory:
+
+```python
+import csv
+from pathlib import Path
+
+import numpy as np
+
+from blindspot import Batch
+from blindspot.artifacts import read_batches, write_batches
+
+csv_path = Path("synthetic-predictions.csv")
+rng = np.random.default_rng(17)
+with csv_path.open("w", encoding="utf-8", newline="") as stream:
+    writer = csv.writer(stream)
+    writer.writerow(["id", "label", "feature_0", "feature_1", "prob_0", "prob_1"])
+    for index, (x0, x1) in enumerate(rng.normal(size=(120, 2))):
+        p1 = 0.5 + 0.4 * np.tanh(x0 + x1)
+        writer.writerow([f"row-{index:03}", int(x0 > 0), x0, x1, 1 - p1, p1])
+
+with csv_path.open(encoding="utf-8", newline="") as stream:
+    rows = list(csv.DictReader(stream))
+batch = Batch(
+    ids=[row["id"] for row in rows],
+    labels=np.asarray([int(row["label"]) for row in rows]),
+    embeddings=np.asarray([[float(row["feature_0"]), float(row["feature_1"])] for row in rows]),
+    probabilities=np.asarray([[float(row["prob_0"]), float(row["prob_1"])] for row in rows]),
+)
+write_batches("tabular.npz", {"dataset": batch})
+assert read_batches("tabular.npz")["dataset"].ids == batch.ids
+
+Path("tabular.yaml").write_text(
+    "data: tabular.npz\n"
+    "run_id: tabular-example\n"
+    "model_name: Synthetic classifier\n"
+    "dataset_name: Tabular example\n"
+    "class_names: [Negative, Positive]\n"
+    "seed: 17\n"
+    "slices:\n  k: 3\n  min_support: 8\n  bootstrap: 100\n",
+    encoding="utf-8",
+)
+```
+
+Run the audit from that same directory. This writes local results to `.blindspot-tabular` and prints the run summary:
+
+```sh
+blindspot audit --config tabular.yaml --home .blindspot-tabular --json
+```
+
+The archive uses the automatic split above. If you already have independent partitions, build a separate `Batch` for each role instead; do not concatenate them just to use this example. If your input contains logits rather than probabilities, pass `logits=` to `Batch` and keep those columns in the same order as the labels and class names. The `task` setting still accepts only `image_classification` (the default) or `text_classification`; there is no separate tabular task flag.
+
 ## Metadata
 
 Each row is a plain mapping of string keys to JSON strings, finite numbers, Booleans or null. Nested lists and objects are unsupported. The inspector renders `input` as text and supports `image` as a base64 data URL for PNG, JPEG or WebP. Use small thumbnails only. Local paths and remote URLs are never fetched for previews. Missing media leaves an ID for joining in your own application.
