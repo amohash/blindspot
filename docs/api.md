@@ -22,7 +22,9 @@ auto = Auditor.from_arrays(
 print(auto.snapshot()["counts"])
 ```
 
-`Auditor.from_arrays` takes keyword arguments. `Auditor(dataset=batch)` also accepts a single labeled batch. Both shuffle using a NumPy generator seeded by `seed`. Calibration gets `max(1, n // 5)` examples, discovery gets half of the remainder rounded down and confirmation gets the rest. At least `k` discovery rows are needed. This random split assumes independent observations. It performs no subject grouping, time ordering, deduplication by content or label stratification.
+`Auditor.from_arrays` takes keyword arguments. `Auditor(dataset=batch)` also accepts a single labeled batch. Both shuffle using a NumPy generator seeded by `seed`. Calibration gets `max(1, n // 5)` examples, discovery gets half of the remainder rounded down and confirmation gets the rest. At least `k` discovery rows are needed. With the default `groups=None`, this random split assumes independent observations. It performs no subject grouping, time ordering, deduplication by content or label stratification.
+
+For repeated subjects or related observations, pass `groups=subject_ids` to `Auditor.from_arrays`. Supply one nonempty string or integer group ID per evaluation row, aligned with `ids`. At least three distinct groups are required. Groups are shuffled using the audit seed, reserving approximately 20% of groups for calibration and splitting the rest between discovery and confirmation. All rows from each group stay together, so row counts can differ substantially from the default proportions for unequal-sized groups. The discovery partition must still have at least `k` rows. No group tags are used in the model features. Grouping prevents the same identified subject from crossing these three roles, but does not adjust statistical inference for correlation among rows within a subject, or enforce group separation against external pools or subsequent refits. Use independent partitions and appropriate group-aware statistical methods where required.
 
 ## Independent partitions
 
