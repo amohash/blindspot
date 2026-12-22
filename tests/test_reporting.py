@@ -8,8 +8,12 @@ from pathlib import Path
 from typing import Any
 
 from blindspot import Auditor, Batch, SliceConfig
+from blindspot.artifacts import write_batches
+from blindspot.cli import main
+from blindspot.config import Settings
 from blindspot.demo import demo_batches
 from blindspot.reporting import export_report, redact_snapshot, render_html
+from blindspot.storage import Store
 
 SECRETS = ["SECRET-ID-1", "SECRET-ID-2", "SECRET PREVIEW TEXT", "secret-clinic"]
 
@@ -204,12 +208,8 @@ def test_redacted_exports_from_a_real_audit(tmp_path: Path) -> None:
         assert secret in plain  # sanity: the real snapshot carries them
     assert doc["queue"]  # the labeling queue is populated before redaction
 
-    html = audit.export_report(tmp_path / "redacted.html", redact=True).read_text(
-        encoding="utf-8"
-    )
-    text = audit.export_report(tmp_path / "redacted.json", redact=True).read_text(
-        encoding="utf-8"
-    )
+    html = audit.export_report(tmp_path / "redacted.html", redact=True).read_text(encoding="utf-8")
+    text = audit.export_report(tmp_path / "redacted.json", redact=True).read_text(encoding="utf-8")
     for secret in ("SECRET-ID-", "SECRET PREVIEW TEXT", "secret-clinic"):
         assert secret not in html
         assert secret not in text
@@ -229,3 +229,84 @@ def test_redacted_exports_from_a_real_audit(tmp_path: Path) -> None:
     assert parsed["model_name"] == "demo-model"
     assert "demo-model" in html
     assert "Feature cluster" in html
+
+
+def test_redacted_cli_report_from_a_stored_run(tmp_path: Path) -> None:
+    """Stored-run CLI path: `blindspot report --redact` on a validated run.
+
+    The stored snapshot carries run_id/project/input_sha256 plus planted
+    sample IDs, previews and metadata; the redacted JSON must omit all of
+    them while preserving the aggregate metrics.
+    """
+
+    def planted(batch: Batch, role: str) -> Batch:
+        return Batch(
+            [f"SECRET-ID-{role}-{i}" for i in range(len(batch))],
+            batch.embeddings,
+            probabilities=batch.probabilities,
+            labels=batch.labels,
+            metadata=[
+                {
+                    "input": f"SECRET PREVIEW TEXT {role} {i}",
+                    "clinic": "secret-clinic" if i % 2 else "public-clinic",
+                }
+                for i in range(len(batch))
+            ],
+        )
+
+    data = demo_batches(73)
+    bundle = tmp_path / "predictions.npz"
+    write_batches(
+        bundle,
+        {
+            role: planted(batch, role)
+            for role, batch in data.items()
+            if role in {"discovery", "confirmation", "calibration", "pool", "anchors"}
+        },
+    )
+    home = tmp_path / "home"
+    store = Store(home)
+    store.create_project("secret-project", "Secret Project")
+    store.register(
+        "secret-project",
+        "secret-run",
+        bundle,
+        Settings(model_name="demo-model", dataset_name="demo-data", slices=SliceConfig(k=5)),
+    )
+    store.process("secret-run", "validated")
+    stored = store.snapshot("secret-run")
+    plain = json.dumps(stored)
+    for secret in ("SECRET-ID-", "SECRET PREVIEW TEXT", "secret-clinic"):
+        assert secret in plain  # sanity: the stored snapshot carries them
+    for field in ("run_id", "project", "input_sha256"):
+        assert field in stored
+
+    out = tmp_path / "redacted.json"
+    assert (
+        main(
+            [
+                "report",
+                "--home",
+                str(home),
+                "--run-id",
+                "secret-run",
+                "--output",
+                str(out),
+                "--redact",
+            ]
+        )
+        == 0
+    )
+    text = out.read_text(encoding="utf-8")
+    for secret in ("SECRET-ID-", "SECRET PREVIEW TEXT", "secret-clinic", "secret-run"):
+        assert secret not in text
+    parsed = json.loads(text)
+    for field in ("run_id", "project", "input_sha256"):
+        assert field not in parsed
+    assert parsed["redacted"] is True
+    assert parsed["samples"] == []
+    assert parsed["queue"] == []
+    # Aggregate metrics survive unchanged.
+    assert parsed["counts"] == stored["counts"]
+    assert parsed["metrics"] == stored["metrics"]
+    assert [row["n"] for row in parsed["slices"]] == [row["n"] for row in stored["slices"]]
