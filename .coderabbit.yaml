@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  profile: chill
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "**"
+      instructions: |
+        Flag concrete correctness, compatibility, privacy, and test coverage issues.
+        Explain the affected behavior and point to the relevant lines or a
+        reproducible example. Evaluate the diff without inferring AI authorship.
+        For a bug fix, check whether a regression test fails before the change
+        and passes with it. For docs, check that the example runs as written.
+    - path: "src/blindspot/reporting.py"
+      instructions: |
+        Check redaction claims against what both HTML and JSON exports retain.
+        Look for coverage that exports a real audit snapshot with synthetic inputs.
