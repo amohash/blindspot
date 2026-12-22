@@ -95,6 +95,8 @@ class Auditor:
         self.method = method
         self.progress = progress
         self._roles = (discovery, confirmation, calibration)
+        self._group_rows: tuple[tuple[int, ...], ...] | None = None
+        self._group_ids: tuple[str, ...] | None = None
 
     @classmethod
     def from_arrays(
@@ -107,10 +109,11 @@ class Auditor:
         probabilities: ArrayLike | None = None,
         predictions: ArrayLike | None = None,
         metadata: Sequence[Metadata] | None = None,
+        groups: Sequence[str | int] | np.ndarray | None = None,
         **kwargs: Any,
     ) -> Auditor:
-        """Import one evaluation batch. Reserve 20% for calibration and split the rest equally."""
-        return cls(
+        """Import an evaluation batch, optionally splitting by whole subject groups."""
+        owner = cls(
             dataset=Batch(
                 ids,
                 embeddings,
@@ -122,6 +125,32 @@ class Auditor:
             ),
             **kwargs,
         )
+        if groups is not None:
+            if (
+                isinstance(groups, (str, bytes))
+                or not isinstance(groups, (Sequence, np.ndarray))
+                or (isinstance(groups, np.ndarray) and groups.ndim != 1)
+                or len(groups) != len(ids)
+            ):
+                raise ValueError("provide one group ID per evaluation row")
+            by_group: dict[str | int, list[int]] = {}
+            for i, group in enumerate(groups):
+                if isinstance(group, (bool, np.bool_)):
+                    raise ValueError("group IDs must be nonempty strings or integers")
+                if isinstance(group, (int, np.integer)):
+                    key: str | int = int(group)
+                elif isinstance(group, str) and valid_text(group):
+                    key = group
+                else:
+                    raise ValueError("group IDs must be nonempty strings or integers")
+                by_group.setdefault(key, []).append(i)
+            if len(by_group) < 3:
+                raise ValueError(
+                    "automatic group splitting requires at least three distinct groups"
+                )
+            owner._group_rows = tuple(tuple(rows) for rows in by_group.values())
+            owner._group_ids = tuple(ids)
+        return owner
 
     @classmethod
     def from_partitions(
@@ -157,6 +186,31 @@ class Auditor:
             raise ValueError("the adapter must preserve the dataset labels or unlabeled status")
         return extracted
 
+    def _split(self, batch: Batch) -> tuple[Batch, Batch, Batch]:
+        group_rows = self._group_rows
+        if group_rows is not None and batch.ids != self._group_ids:
+            raise ValueError("group IDs no longer align with the evaluation rows")
+        n = len(batch) if group_rows is None else len(group_rows)
+        n_cal = max(1, n // 5)
+        n_dis = (n - n_cal) // 2
+        order = np.random.default_rng(self.seed).permutation(n)
+        partitions = (order[:n_cal], order[n_cal : n_cal + n_dis], order[n_cal + n_dis :])
+        if group_rows is None:
+            c_rows, d_rows, v_rows = partitions
+        else:
+            c_rows, d_rows, v_rows = (
+                np.array([i for group in part for i in group_rows[group]], dtype=int)
+                for part in partitions
+            )
+        if len(d_rows) < self.config.k:
+            message = (
+                "insufficient rows for automatic split"
+                if group_rows is None
+                else "insufficient discovery rows for automatic group split"
+            )
+            raise ValueError(f"{message}. Reduce k or supply more data")
+        return batch.take(c_rows), batch.take(d_rows), batch.take(v_rows)
+
     def run(self, *, stage: str = "validated") -> Audit:
         """Execute through prepared, discovered or validated. Completed steps are idempotent."""
         if stage not in ("prepared", "discovered", "validated"):
@@ -166,17 +220,7 @@ class Auditor:
         d, v, c = self._roles
         if self.dataset is not None:
             batch = self._extract(self.dataset)
-            n = len(batch)
-            n_cal = max(1, n // 5)
-            n_dis = (n - n_cal) // 2
-            if n_dis < self.config.k:
-                raise ValueError(
-                    "insufficient rows for automatic split. Reduce k or supply more data"
-                )
-            order = np.random.default_rng(self.seed).permutation(n)
-            c = batch.take(order[:n_cal])
-            d = batch.take(order[n_cal : n_cal + n_dis])
-            v = batch.take(order[n_cal + n_dis :])
+            c, d, v = self._split(batch)
         if d is None or v is None:
             raise ValueError("missing discovery or confirmation data")
         roles = {"discovery": d, "confirmation": v}
@@ -220,6 +264,8 @@ class Audit:
         self.owner = copy(owner)
         self.owner.dataset = None
         self.owner._roles = (None, None, None)
+        self.owner._group_rows = None
+        self.owner._group_ids = None
         self.temperature = temperature
         self.class_names = names
         self.discovery = d if temperature == 1 else d.scaled(temperature)
