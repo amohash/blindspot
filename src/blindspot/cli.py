@@ -117,6 +117,12 @@ def parser() -> argparse.ArgumentParser:
             )
         elif name == "report":
             stage.add_argument("--output", type=Path, default=Path("report.html"))
+            stage.add_argument(
+                "--redact",
+                action="store_true",
+                help="omit sample IDs, metadata associations and raw samples "
+                "so the report can be shared",
+            )
     sub("runs", "List stored runs and their stages")
     comparison = sub("compare", "Compare confirmation results using reference slice membership")
     comparison.add_argument("--reference", required=True)
@@ -209,7 +215,11 @@ def _run(args: argparse.Namespace) -> Any:
             "queue": str(args.output),
         }
     if cmd == "report":
-        return {"report": str(export_report(store.snapshot(args.run_id), args.output))}
+        return {
+            "report": str(
+                export_report(store.snapshot(args.run_id), args.output, redact=args.redact)
+            )
+        }
     if cmd == "compare":
         return compare(store.snapshot(args.reference), store.snapshot(args.current))
     if cmd == "dashboard":
