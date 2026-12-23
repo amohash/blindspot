@@ -47,6 +47,37 @@ Use a writable, private home. If you increase import limits, repeat them for lat
 
 Without anchors, coverage adds the same constant to each row. The queue destination must end in `.csv` and defaults to `queue.csv`. `report --run-id ID --output FILE` writes HTML (default `report.html`) or JSON as chosen by the suffix. These exports replace regular files after a successful write and refuse symbolic link destinations. Write to a new path for every export you need to retain. The registry and the output directory are separate. If writing an export fails, the latest computed queue may already be in the registry. JSON includes sample observations and the latest queue. HTML emphasizes evidence and configuration. Neither format contains a fitted executable model. Use the [SDK](api.md#request-labels-and-refit) for refitting.
 
+### Compare two labeling strategies
+
+Reusing the validated synthetic demo run (`first`) from **First run and stages**, export two queues with the same budget and different output filenames:
+
+```sh
+blindspot recommend --run-id first --strategy random --budget 16 --output study/queue-random.csv
+blindspot recommend --run-id first --strategy failure --budget 16 --output study/queue-failure.csv
+```
+
+Each `recommend` call replaces the latest queue stored in the registry, so the registry now holds the `failure` queue. Both CSV files stay on disk because each export uses its own path.
+
+Compare the ordered `id` column and check for overlap (overlap is possible because both strategies draw from the same unlabeled pool):
+
+```sh
+python -c '
+import csv
+
+def load_ids(path):
+    with open(path, newline="", encoding="utf-8") as f:
+        return [row["id"] for row in csv.DictReader(f)]
+
+random_ids = load_ids("study/queue-random.csv")
+failure_ids = load_ids("study/queue-failure.csv")
+print("random:", random_ids)
+print("failure:", failure_ids)
+print("overlap:", sorted(set(random_ids) & set(failure_ids)))
+'
+```
+
+On the seed `17` demo above, the two strategies return different rankings and share `pool-0434`. Each CSV also includes `rank`, `group`, `prediction`, `confidence`, `entropy`, `membership` and `score` if you want to inspect why a sample moved up or down.
+
 ## Demo, comparison and dashboard
 
 ```sh
