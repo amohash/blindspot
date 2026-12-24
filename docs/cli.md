@@ -13,6 +13,7 @@ blindspot runs --json
 blindspot recommend --run-id first --strategy failure --budget 16 --output study/queue.csv
 blindspot report --run-id first --output study/summary.html
 blindspot report --run-id first --output study/audit.json
+blindspot report --run-id first --redact --output study/audit-redacted.json
 ```
 
 `init [directory]` creates synthetic `config.yaml` and `predictions.npz` without replacing existing files. See [input formats](formats.md) to use your predictions. `audit --config FILE` normally runs every step. `--stage prepared` extracts the split and temperature, `--stage discovered` adds the candidate fit and `--stage validated` adds independent decisions and a snapshot. `--run-id` overrides the configuration.
@@ -46,6 +47,10 @@ Use a writable, private home. If you increase import limits, repeat them for lat
 |`failure` (default)|Hybrid plus membership-weighted confirmed excess error|
 
 Without anchors, coverage adds the same constant to each row. The queue destination must end in `.csv` and defaults to `queue.csv`. `report --run-id ID --output FILE` writes HTML (default `report.html`) or JSON as chosen by the suffix. These exports replace regular files after a successful write and refuse symbolic link destinations. Write to a new path for every export you need to retain. The registry and the output directory are separate. If writing an export fails, the latest computed queue may already be in the registry. JSON includes sample observations and the latest queue. HTML emphasizes evidence and configuration. Neither format contains a fitted executable model. Use the [SDK](api.md#request-labels-and-refit) for refitting.
+
+### Export without sample-level data
+
+Add `--redact` to a JSON or HTML `report` export to remove sample records, per-slice example IDs and metadata associations, the labeling queue, and stored-run provenance from the copy. Aggregate metrics and calibration remain. The stored run is unchanged. Review the exported file before sharing: model, dataset and class names are still included, and redaction does not make the file anonymous.
 
 ### Compare two labeling strategies
 
