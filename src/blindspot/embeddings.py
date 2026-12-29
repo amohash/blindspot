@@ -16,7 +16,7 @@ def unit_rows(vectors: ArrayLike) -> Float:
     # Work in the output buffer. Bound validation, absolute values and norm temporaries
     # to roughly a MiB each, even for large memory-mapped float32 inputs.
     out = np.empty(original.shape, dtype=float)
-    step = max(1, 131072 // out.shape[1])
+    step = max(1, 131072 // (out.size // len(out)))
     for start in range(0, len(out), step):
         part = out[start : start + step]
         part[:] = original[start : start + step]
